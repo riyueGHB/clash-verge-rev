@@ -54,7 +54,7 @@ jobs:
           git remote add upstream "https://github.com/$UPSTREAM.git"
           git fetch upstream --tags --prune --force
 
-          # 默认分支可能是 main，也可能是 dev，按实际取
+          # 默认分支可能是 main、dev 或 master，按目标仓库实际值取
           DEFAULT_BRANCH=$(gh api "repos/${{ github.repository }}" --jq '.default_branch' 2>/dev/null || echo main)
 
           # ==========================================
@@ -116,6 +116,7 @@ jobs:
             git push origin --tags --force || true
           fi
 
+          DEFAULT_BRANCH=$(gh api "repos/${{ github.repository }}" --jq '.default_branch' 2>/dev/null || echo main)
           git checkout "$DEFAULT_BRANCH" || git checkout main || git checkout master || true
 
           # ==========================================
@@ -137,12 +138,12 @@ jobs:
             fi
           fi
 
-      - name: Sync Releases with Assets (Keep Latest 5)
+      - name: Sync Releases with Assets (Keep Latest 30)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ -z "$UPSTREAM" ]; then echo "没有可用的上游，跳过 Release 同步。"; exit 0; fi
-          curl -s "https://api.github.com/repos/$UPSTREAM/releases?per_page=5" > releases.json
+          curl -s "https://api.github.com/repos/$UPSTREAM/releases?per_page=30" > releases.json
           if ! grep -q "tag_name" releases.json; then
             echo "未找到公开的 Release。"
             exit 0
@@ -173,3 +174,14 @@ jobs:
               rm -rf ./assets/*; rm -f notes.txt
             fi
           done
+
+          MY_TAGS=$(gh release list --repo ${{ github.repository }} --limit 100 --json tagName --jq '.[].tagName' 2>/dev/null || true)
+          if [ -n "$MY_TAGS" ]; then
+            COUNT=$(echo "$MY_TAGS" | grep -c . || true)
+            if [ "$COUNT" -gt 30 ]; then
+              TO_DELETE=$(echo "$MY_TAGS" | tail -n +31)
+              for DEL_TAG in $TO_DELETE; do
+                gh release delete "$DEL_TAG" --repo ${{ github.repository }} --yes --cleanup-tag || true
+              done
+            fi
+          fi
